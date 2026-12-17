@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tic-tac-toe, with a twist</title>
+<script>
+/* Use the theme chosen on the portfolio (same site, same saved setting) */
+(function () { try { var t = localStorage.getItem('theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+</script>
+<style>
+  :root { --bg:#eef1f4; --card:#fff; --ink:#14213d; --muted:#5b6678; --line:#d3dae2; --p0:#3a86ff; --p1:#e76f51; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#12171d; --card:#1a212a; --ink:#e8ecf1; --muted:#9aa6b5; --line:#2c3541; color-scheme: dark; } }
+  :root[data-theme="dark"] { --bg:#12171d; --card:#1a212a; --ink:#e8ecf1; --muted:#9aa6b5; --line:#2c3541; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink); font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;
+         display:flex; flex-direction:column; align-items:center; gap:18px; padding:24px 16px 40px; }
+  header { text-align:center; }
+  h1 { margin:0; font-size:1.5rem; letter-spacing:-0.01em; }
+  .sub { margin:4px 0 0; color:var(--muted); text-align:center; }
+  .back { display:inline-block; margin-bottom:8px; color:var(--muted); text-decoration:none; }
+  .back:hover { color:var(--ink); text-decoration:underline; }
+  [hidden] { display:none !important; }
+  section { width:min(100%,560px); display:flex; flex-direction:column; align-items:center; gap:16px; }
+  button { font:inherit; color:var(--ink); cursor:pointer; }
+  button:focus-visible { outline:3px solid var(--ink); outline-offset:3px; }
+
+  /* ---------- Mode picker ---------- */
+  .pick { width:100%; }
+  .pick h2 { margin:0 0 8px; font-size:1.05rem; }
+  .opts { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
+  .opt { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; padding:12px; background:var(--card); border:2px solid var(--line); border-radius:12px; }
+  .opt .ic { font-size:1.8rem; line-height:1.2; font-weight:800; }
+  .opt small { color:var(--muted); line-height:1.35; }
+  .opt[aria-pressed="true"] { border-color:var(--ink); }
+  .big { padding:12px 26px; border:0; border-radius:999px; background:var(--ink); color:var(--bg); font-weight:700; }
+  .ghost { padding:8px 18px; border:2px solid var(--ink); border-radius:999px; background:none; }
+  .ghost:disabled { opacity:.45; cursor:default; }
+  .ghost[aria-pressed="true"] { background:var(--ink); color:var(--bg); }
+
+  /* ---------- Game ---------- */
+  #status { min-height:3em; text-align:center; font-weight:700; font-size:1.1rem; }
+  #board { position:relative; display:grid; gap:6px; width:min(92vw,460px); aspect-ratio:1; }
+  .cell { display:grid; place-items:center; padding:0; background:var(--card); border:2px solid var(--line); border-radius:10px; font-weight:800;
+          font-size:calc(min(92vw,460px) / var(--n) * .5); line-height:1; }
+  .cell.p0 { background:rgba(58,134,255,.28); border-color:var(--p0); color:var(--p0); }
+  .cell.p1 { background:rgba(231,111,81,.28); border-color:var(--p1); color:var(--p1); }
+  .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; }
+  #rule { margin:0; color:var(--muted); text-align:center; max-width:46ch; }
+
+  /* The line drawn across the winning cells */
+  .winline { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .winline line { stroke-linecap:round; opacity:.85; animation:draw .5s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset:0; } }
+  @media (prefers-reduced-motion: reduce) { .winline line { animation:none; stroke-dashoffset:0 !important; } }
+</style>
+</head>
+<body>
+
+<header>
+  <a class="back" href="../">‹ All games</a>
+  <h1>Tic-tac-toe, with a twist</h1>
+  <p class="sub">Play the computer. If the board fills up, it grows instead of ending in a draw.</p>
+</header>
+
+<!-- Screen 1: choose one mode, used by both you and the computer -->
+<section id="setup">
+  <div class="pick"><h2>Choose a mode</h2><div class="opts" id="modes"></div></div>
+  <p class="sub">You and the computer both play the same mode, and take turns going first.</p>
+  <button class="big" id="start" type="button">Start game</button>
+</section>
+
+<!-- Screen 2: the game -->
+<section id="game" hidden>
+  <div id="status" aria-live="polite"></div>
+  <div id="board"></div>
+  <div class="row">
+    <button class="ghost" id="power" type="button"></button>
+    <button class="ghost" id="again" type="button">New game</button>
+    <button class="ghost" id="change" type="button">Change mode</button>
+    <button class="ghost" id="sound" type="button"></button>
+  </div>
+  <p class="sub" id="cpu"></p>
+  <p id="rule"></p>
+</section>
+
+<script>
+  // ---------- 1. Modes. Classic has no power; the others give each side a once-per-game power ----------
+  const MODES = [
+    { id: 'classic', icon: 'X O', name: 'Classic', power: false, desc: 'Plain tic-tac-toe. The only twist is the growing board.' },
+    { id: 'bomb',  icon: '💣', name: 'Bomb',  power: true, desc: 'Once per game: erases enemy marks touching your piece, even diagonally.' },
+    { id: 'virus', icon: '🦠', name: 'Virus', power: true, desc: 'Once per game: turns enemy marks next to your piece (up, down, left, right) into yours.' },
+    { id: 'bolt',  icon: '⚡', name: 'Bolt',  power: true, desc: 'Once per game: take two moves in a row.' },
+  ];
+  const MAX_SIZE = 7;
+  const CPU = 1;                 // player 0 is you, player 1 is the computer
+  const MISTAKE_CHANCE = 0.2;    // medium difficulty: 1 move in 5 it forgets to defend and only builds its own lines
+  const POWER_COST = 120;        // makes the computer save its power for a good moment
+
+  // ---------- 2. Game state ----------
+  let modeIdx = 0, mode = MODES[0];
+  let nextFirst = 0;             // who goes first in the next game; flips every game
+  let n, board, turn, used, armed, extra, over, note, endText, winCells, cpuTimer;
+  const $ = id => document.getElementById(id);
+  const who = p => (p === 0 ? 'You' : 'Computer');
+  const needed = (size = n) => (size + 3) / 2;   // 3 in a row on 3x3, 4 on 5x5, 5 on 7x7
+  // What a mark looks like: X and O in Classic, the mode's emoji for both sides otherwise (colors tell them apart)
+  const markFor = p => (mode.id === 'classic' ? (p === 0 ? 'X' : 'O') : mode.icon);
+
+  // ---------- 3. Sound (made with the browser's audio engine, no files needed) ----------
+  let audioCtx = null, soundOn = true;
+  try { soundOn = localStorage.getItem('tttSound') !== 'off'; } catch (e) {}
+
+  function getAudio() {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {}
+    return audioCtx;
+  }
+  function tone(freq, start, dur, type, vol) {
+    const t = audioCtx.currentTime + start;
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + dur + 0.05);
+  }
+  function playSound(kind) {
+    if (!soundOn || !getAudio()) return;
+    if (kind === 'win')  [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.3, 'triangle', 0.2));   // happy, rising
+    if (kind === 'lose') [392, 349, 311, 233].forEach((f, i) => tone(f, i * 0.24, 0.45, 'sawtooth', 0.09));   // sad, falling
+    if (kind === 'draw') [440, 440].forEach((f, i) => tone(f, i * 0.2, 0.25, 'triangle', 0.15));
+  }
+
+  // ---------- 4. Mode picker screen ----------
+  function buildPicker() {
+    const box = $('modes');
+    box.replaceChildren();
+    MODES.forEach((m, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'opt';
+      b.setAttribute('aria-pressed', String(modeIdx === i));
+      b.innerHTML = '<span class="ic"></span><b></b><small></small>';
+      b.querySelector('.ic').textContent = m.icon;
+      b.querySelector('b').textContent = m.name;
+      b.querySelector('small').textContent = m.desc;
+      b.onclick = () => { modeIdx = i; buildPicker(); };
+      box.append(b);
+    });
+  }
+
+  function startGame() {
+    clearTimeout(cpuTimer);
+    mode = MODES[modeIdx];
+    n = 3; board = Array(9).fill(null); used = [false, false];
+    armed = false; extra = false; over = false; endText = ''; winCells = null;
+    turn = nextFirst;                       // first move alternates: you, computer, you, ...
+    note = turn === 0 ? 'You go first.' : 'Computer goes first.';
+    nextFirst = 1 - nextFirst;
+    $('setup').hidden = true; $('game').hidden = false;
+    render();
+    if (turn === CPU) scheduleComputer();
+  }
+
+  // ---------- 5. Rules (these work on any board you hand them, so the computer can try moves) ----------
+  // Find a winning line for player p: returns the cells in it, or null
+  function findLine(bd, size, p) {
+    const L = needed(size);
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++)
+      for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+        let k = 0;
+        while (k < L) {
+          const rr = r + dr * k, cc = c + dc * k;
+          if (rr < 0 || rr >= size || cc < 0 || cc >= size || !bd[rr * size + cc] || bd[rr * size + cc].p !== p) break;
+          k++;
+        }
+        if (k === L) return Array.from({ length: L }, (_, j) => (r + dr * j) * size + c + dc * j);
+      }
+    return null;
+  }
+
+  // Cells touching cell i (diag = include diagonals)
+  function near(i, diag, size) {
+    const r = Math.floor(i / size), c = i % size, out = [];
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      if (!diag && dr && dc) continue;
+      const rr = r + dr, cc = c + dc;
+      if (rr >= 0 && rr < size && cc >= 0 && cc < size) out.push(rr * size + cc);
+    }
+    return out;
+  }
+
+  // Play a move on a COPY of the board and report what happened
+  function applyMove(bd0, size, i, p, power) {
+    const bd = bd0.map(c => c && { p: c.p });
+    bd[i] = { p };
+    let extraMove = false, msg = '';
+    if (power) {
+      if (mode.id === 'bomb')  { near(i, true, size).forEach(j => { if (bd[j] && bd[j].p !== p) bd[j] = null; }); msg = 'Boom!'; }
+      if (mode.id === 'virus') { near(i, false, size).forEach(j => { if (bd[j] && bd[j].p !== p) bd[j].p = p; }); msg = 'Infected!'; }
+      if (mode.id === 'bolt')  { extraMove = true; msg = 'Bolt! Go again.'; }
+    }
+    return { bd, extra: extraMove, note: msg, won: !!findLine(bd, size, p) };
+  }
+
+  // The twist: a full board grows by one ring on every side, centered on the old one
+  function grow() {
+    const m = n + 2, nb = Array(m * m).fill(null);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) nb[(r + 1) * m + c + 1] = board[r * n + c];
+    board = nb; n = m;
+  }
+
+  function place(i, byComputer) {
+    if (over || board[i]) return;
+    if (!byComputer && turn === CPU) return;        // not your turn
+    const power = armed;
+    if (power) { used[turn] = true; armed = false; }
+
+    const r = applyMove(board, n, i, turn, power);
+    board = r.bd; extra = r.extra; note = r.note;
+
+    if (r.won) {
+      over = true;
+      winCells = findLine(board, n, turn);
+      endText = turn === 0 ? '🎉 You win!' : '🤖 Computer wins!';
+      playSound(turn === 0 ? 'win' : 'lose');
+      render(); return;
+    }
+
+    if (board.every(Boolean)) {
+      if (n < MAX_SIZE) { grow(); note = 'Board full, so it grew! Now you need ' + needed() + ' in a row.'; }
+      else { over = true; endText = '🤝 A draw on the biggest board. Respect.'; playSound('draw'); render(); return; }
+    }
+
+    if (extra) extra = false; else turn = 1 - turn;
+    render();
+    if (!over && turn === CPU) scheduleComputer();
+  }
+
+  // ---------- 6. The computer (medium) ----------
+  function scheduleComputer() {
+    clearTimeout(cpuTimer);
+    cpuTimer = setTimeout(computerMove, 700);       // small pause so it feels like thinking
+  }
+
+  // Score a board for player me: open lines that are filling up are good, the opponent's are bad.
+  function evaluate(bd, size, me, defend = true) {
+    const L = needed(size);
+    let s = 0;
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++)
+      for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+        const er = r + dr * (L - 1), ec = c + dc * (L - 1);
+        if (er < 0 || er >= size || ec < 0 || ec >= size) continue;
+        let mine = 0, theirs = 0;
+        for (let k = 0; k < L; k++) {
+          const cell = bd[(r + dr * k) * size + c + dc * k];
+          if (cell) { if (cell.p === me) mine++; else theirs++; }
+        }
+        if (mine && theirs) continue;            // a blocked line is worth nothing
+        if (mine) s += Math.pow(10, mine);
+        else if (theirs && defend) s -= Math.pow(10, theirs) * 1.1;
+      }
+    return s;
+  }
+
+  // For Bolt: how good is the best second move after this first one?
+  function bestFollowUp(bd, defend) {
+    let best = -Infinity;
+    bd.forEach((cell, j) => {
+      if (cell) return;
+      const r = applyMove(bd, n, j, CPU, false);
+      best = Math.max(best, r.won ? 1e9 : evaluate(r.bd, n, CPU, defend));
+    });
+    return best === -Infinity ? evaluate(bd, n, CPU, defend) : best;
+  }
+
+  function computerMove() {
+    if (over || turn !== CPU) return;
+
+    // Every empty cell, with and without the power (if this mode has one and it's still unused)
+    const options = [];
+    board.forEach((cell, i) => {
+      if (cell) return;
+      options.push({ i, power: false });
+      if (mode.power && !used[CPU]) options.push({ i, power: true });
+    });
+
+    const careless = Math.random() < MISTAKE_CHANCE;   // this turn it won't look at your lines
+    const mid = (n - 1) / 2;
+    const scored = options.map(o => {
+      const r = applyMove(board, n, o.i, CPU, o.power);
+      let s;
+      if (r.won) s = 1e9;                                   // a winning move: always take it
+      else if (r.extra) s = bestFollowUp(r.bd, !careless);  // Bolt: judge it by the follow-up move too
+      else s = evaluate(r.bd, n, CPU, !careless);
+      s -= (Math.abs(Math.floor(o.i / n) - mid) + Math.abs(o.i % n - mid)) * 0.5;   // slight liking for the middle
+      if (o.power) s -= POWER_COST;
+      return { o, s: s + Math.random() };                   // the randomness breaks ties
+    }).sort((a, b) => b.s - a.s);
+
+    armed = scored[0].o.power;
+    place(scored[0].o.i, true);
+  }
+
+  // ---------- 7. Drawing the screen ----------
+  // The line across the winning cells, drawn as an SVG on top of the board
+  function drawWinLine() {
+    const bd = $('board');
+    const old = bd.querySelector('.winline'); if (old) old.remove();
+    if (!over || !winCells) return;
+    const cells = bd.querySelectorAll('.cell');
+    const box = bd.getBoundingClientRect();
+    const a = cells[winCells[0]].getBoundingClientRect(), z = cells[winCells[winCells.length - 1]].getBoundingClientRect();
+    const x1 = a.left + a.width / 2 - box.left, y1 = a.top + a.height / 2 - box.top;
+    const x2 = z.left + z.width / 2 - box.left, y2 = z.top + z.height / 2 - box.top;
+    const len = Math.hypot(x2 - x1, y2 - y1);
+
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'winline');
+    svg.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
+    const line = document.createElementNS(NS, 'line');
+    line.setAttribute('x1', x1); line.setAttribute('y1', y1); line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+    line.setAttribute('stroke-width', a.width * 0.14);
+    line.style.stroke = 'var(--ink)';
+    line.style.strokeDasharray = len;       // these two make the line "draw itself"
+    line.style.strokeDashoffset = len;
+    svg.append(line);
+    bd.append(svg);
+  }
+
+  function render() {
+    const bd = $('board');
+    bd.style.setProperty('--n', n);
+    bd.style.gridTemplateColumns = 'repeat(' + n + ', minmax(0, 1fr))';
+    bd.style.gridTemplateRows = 'repeat(' + n + ', minmax(0, 1fr))';
+    bd.replaceChildren();
+    board.forEach((cell, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cell' + (cell ? ' p' + cell.p : '');
+      b.setAttribute('aria-label', cell ? who(cell.p) + ': ' + markFor(cell.p) : 'Empty cell');
+      if (cell) b.textContent = markFor(cell.p);
+      b.onclick = () => place(i, false);
+      bd.append(b);
+    });
+
+    $('status').textContent = over ? endText
+      : markFor(turn) + ' ' + (turn === 0 ? 'Your turn' : 'Computer’s turn') + (note ? ' · ' + note : '');
+
+    // The power button is always about YOUR power, and hidden in Classic
+    const pb = $('power');
+    pb.hidden = !mode.power;
+    pb.disabled = over || used[0] || turn !== 0;
+    pb.setAttribute('aria-pressed', String(armed && turn === 0));
+    pb.textContent = used[0] ? 'Power used' : (armed && turn === 0) ? mode.name + ' armed: place your piece' : 'Arm ' + mode.name + ' power';
+
+    $('cpu').hidden = !mode.power;
+    $('cpu').textContent = 'Computer’s ' + mode.name + ' power: ' + (used[CPU] ? 'used' : 'ready');
+    $('sound').textContent = 'Sound: ' + (soundOn ? 'on' : 'off');
+    $('rule').textContent = 'Get ' + needed() + ' in a row. A full board with no winner grows (up to ' + MAX_SIZE + 'x' + MAX_SIZE + ') and the target goes up by one.';
+
+    drawWinLine();
+  }
+
+  // ---------- 8. Buttons ----------
+  $('start').onclick = () => { getAudio(); startGame(); };      // a click is needed before the browser allows sound
+  $('again').onclick = startGame;
+  $('change').onclick = () => { clearTimeout(cpuTimer); $('game').hidden = true; $('setup').hidden = false; };
+  $('power').onclick = () => { if (!over && turn === 0 && !used[0]) { armed = !armed; render(); } };
+  $('sound').onclick = () => {
+    soundOn = !soundOn;
+    try { localStorage.setItem('tttSound', soundOn ? 'on' : 'off'); } catch (e) {}
+    if (soundOn && getAudio()) tone(660, 0, 0.12, 'triangle', 0.15);
+    render();
+  };
+  window.addEventListener('resize', () => { if (over) drawWinLine(); });
+
+  buildPicker();
+</script>
+</body>
+</html>
